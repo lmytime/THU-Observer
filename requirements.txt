@@ -1,0 +1,2 @@
+vici==6.0.3
+dnspython==2.9.2

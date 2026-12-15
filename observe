@@ -1,0 +1,58 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+docker_local() { docker --context desktop-linux "$@"; }
+case "${1:-split}" in
+setup)
+    if [ ! -x /Library/PrivilegedHelperTools/org.thu-observer.client/lco-charon ] &&
+       [ ! -x /Library/PrivilegedHelperTools/org.lco-observer.client/lco-charon ] &&
+       ! command -v ipsec >/dev/null; then
+        echo '请先安装原生 strongSwan（Homebrew: brew install strongswan），然后重新运行 ./observe setup。' >&2
+        exit 1
+    fi
+    if [ ! -x .venv/bin/python ]; then
+        if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+            echo '请先安装 Python 3.11 或更高版本（Homebrew: brew install python）。' >&2
+            exit 1
+        fi
+        python3 -m venv .venv
+    fi
+    .venv/bin/python -m pip install -r requirements.txt
+    echo "依赖已就绪，连接时自动检查并启动 VPN 引擎。"
+    ;;
+connect|split|full)
+    if ! .venv/bin/python -I -c 'import vici, dns.resolver' 2>/dev/null; then
+        echo '请先运行 ./observe setup 安装原生客户端依赖。' >&2
+        exit 1
+    fi
+    mode=${1:-split}
+    [ "$mode" != connect ] || mode=split
+    exec /usr/bin/sudo -- "$PWD/.venv/bin/python" -I "$PWD/lco_vpn.py" "$mode"
+    ;;
+isolated)
+    if ! docker_local info >/dev/null 2>&1; then
+        echo '请先启动 Docker Desktop，然后重新运行 ./observe' >&2
+        exit 1
+    fi
+    docker_local build --platform linux/amd64 -t lco-observer-vpn -f isolated/Dockerfile .
+    gateway_ip=$(/usr/bin/dscacheutil -q host -a name vpn.lco.cl | awk '/^ip_address:/ {print $2; exit}')
+    if [ -z "$gateway_ip" ]; then echo '无法在校园网解析 vpn.lco.cl' >&2; exit 1; fi
+    network=$(docker_local network create "lco-session-$$")
+    trap 'docker_local network rm "$network" >/dev/null' EXIT
+    docker_local run --rm -it --platform linux/amd64 --network "$network" --name lco-observer-session \
+        --cap-add NET_ADMIN --add-host "vpn.lco.cl:$gateway_ip" --dns 10.8.8.11 \
+        -e LCO_BROWSER_PROXY=1 -p 127.0.0.1:18765:1080 lco-observer-vpn
+    ;;
+browser)
+    if ! docker_local exec lco-observer-session test -e /tmp/observer-proxy-ready; then
+        echo '请先运行 ./observe 并等待 VPN 建立。' >&2
+        exit 1
+    fi
+    exec /usr/bin/open -na 'Google Chrome' --args \
+        "--user-data-dir=$HOME/Library/Application Support/LCO Observer Chrome" \
+        '--proxy-server=socks5://127.0.0.1:18765' \
+        '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1' \
+        --disable-quic --no-first-run https://observer.lco.cl/
+    ;;
+*) echo '用法：./observe [setup|split|full]（旧版 Docker 模式：isolated、browser）' >&2; exit 2 ;;
+esac

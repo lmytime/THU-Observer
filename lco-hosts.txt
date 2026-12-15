@@ -1,0 +1,16 @@
+# LCO destinations for macOS split mode. One IPv4 address and hostname per line.
+# Seed routes also allow direct IP access. The split DNS resolver handles new *.lco.cl names.
+10.8.8.11       dns-01.lco.cl
+10.88.8.21      observer.lco.cl
+10.8.128.49     baade-obs.lco.cl
+10.8.128.12     baade-kvm02.lco.cl
+10.8.96.49      clay-obs.lco.cl
+10.8.96.12      clay-kvm02.lco.cl
+10.8.64.40      clarity.lco.cl
+10.8.64.11      dupont-kvm01.lco.cl
+10.8.80.11      swope-kvm01.lco.cl
+10.8.8.52       reports.lco.cl
+139.229.104.22  weather.lco.cl
+139.229.97.32   www.lco.cl
+139.229.104.21  confluence.lco.cl
+139.229.104.20  jira.lco.cl

@@ -1,0 +1,6 @@
+**
+!lco_vpn.py
+!isolated/
+!isolated/Dockerfile
+!isolated/start.sh
+!requirements.txt

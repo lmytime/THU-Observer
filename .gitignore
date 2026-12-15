@@ -1,0 +1,34 @@
+# Release archives and local work
+/dist/
+/.local-archive/
+*.pkg
+*.dmg
+*.app/
+*.log
+*.vici
+.DS_Store
+._*
+
+# Local Python environment and tooling
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.vscode/
+.idea/
+
+# User profiles, local credentials and signing material
+.env
+.env.*
+*.local
+*.mobileconfig
+*.keychain*
+*.pem
+*.key
+*.p12
+*.pfx
+*.secrets
+/profiles.json
+/credentials.json

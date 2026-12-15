@@ -1,62 +1,64 @@
 # THU Observer
 
-macOS 天文台远程观测 VPN 客户端。通过 UDP 4500 发起 IPsec 连接，按域名分流观测流量。内置 Las Campanas Observatory（LCO）预设，也可添加兼容的天文台。
+**English** · [简体中文](README.zh-CN.md)
 
-**[下载 macOS 通用安装包](https://github.com/lmytime/THU-Observer/releases/download/v0.2.0/THU-Observer-0.2.0-universal.pkg)** · [版本与校验值](https://github.com/lmytime/THU-Observer/releases/tag/v0.2.0) · [English guide](gui/README.md)
+THU Observer is a macOS VPN client for remote observing. It starts IPsec connections over UDP 4500 and routes observatory traffic by domain. It includes a preset for Las Campanas Observatory (LCO) and supports custom profiles for other compatible observatories.
+
+**[Download the universal macOS installer](https://github.com/lmytime/THU-Observer/releases/download/v0.2.0/THU-Observer-0.2.0-universal.pkg)** · [Release notes and checksum](https://github.com/lmytime/THU-Observer/releases/tag/v0.2.0)
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/dark.png">
-    <img src="docs/images/light.png" alt="THU Observer 的 LCO 连接页，VPN 设置和连接日志默认折叠" width="420">
+    <img src="docs/images/light.png" alt="THU Observer showing the LCO profile with VPN settings and the connection log collapsed by default" width="420">
   </picture>
 </p>
 
-## 开始观测
+## Get started
 
-适用于 macOS 12 及以上版本，支持 Apple 芯片和 Intel。安装包已包含运行组件，无需单独安装 Python、Docker、Homebrew 或 strongSwan。
+THU Observer runs on Apple silicon and Intel Macs with macOS 12 or later. The installer includes the runtime components. You don’t need to install Python, Docker, Homebrew or strongSwan separately.
 
-1. 断开旧版观测 VPN，退出旧程序。下载 Release 中的 `.pkg`，核对校验值后安装。当前版本未使用 Developer ID 签名，也未经过 Apple 公证，macOS 可能会阻止安装。
-2. 从“应用程序”打开 **THU Observer**。选择 **LCO**，核对观测账号，输入天文台提供的当日密码和共享密钥。按需勾选保存到 macOS 钥匙串。
-3. 点击 **连接**，在 macOS 系统提示中授权。客户端会依次检查路由、DNS 和观测网站。显示“观测网站可访问”后，点击 **打开观测网站**。网页自身可能仍需登录。
-4. 观测结束后点击 **断开**，或退出应用。客户端会清理本次会话的路由、DNS 和系统代理例外。
+1. If you’re upgrading, disconnect the observatory VPN and quit the previous version. Download the `.pkg` from the release page, verify its checksum and install it. This release lacks a Developer ID signature and Apple notarization, so macOS may block installation.
+2. Open **THU Observer** from Applications. Select **LCO**, check the observing account and enter the password and shared secret the observatory provided for the day. You can save both in macOS Keychain.
+3. Click **Connect** and approve the macOS authorization prompt. The app checks routing, DNS and the observatory portal in sequence. When you see **Portal reachable**, click **Open portal**. The website may still ask you to sign in.
+4. When you finish observing, click **Disconnect** or quit the app. THU Observer removes the routes, DNS settings and system proxy exceptions it added for the session.
 
-校验安装包时，将 `.pkg` 和 `SHA256SUMS` 下载到同一目录，在该目录运行
+To verify the installer, download the `.pkg` and `SHA256SUMS` to the same directory and run this command there.
 
 ```sh
 shasum -a 256 -c SHA256SUMS
 ```
 
-## 设置其他天文台
+## Set up another observatory
 
-点击 **＋** 新建配置，或展开 [VPN 设置](docs/images/settings.png) 编辑已有配置。可保存多组配置，每次连接一个天文台。仅在获准使用的网络和账号上连接。
+Click **+** to create a profile or expand [VPN settings](docs/images/settings.png) to edit an existing one. You can save multiple profiles and connect to one observatory at a time. Use only networks and accounts you’re authorized to access.
 
-| 设置 | 填写方法 |
+| Setting | What to enter |
 | --- | --- |
-| 服务器地址 | 天文台提供的网关主机名或 IPv4 地址 |
-| 组名 | 按天文台要求填写。内置 LCO 预设留空 |
-| 分流域名 | 用逗号分隔。示例 `*.example.org` 包含根域及全部子域 |
-| 内网 DNS | 可填天文台 DNS 的 IPv4 地址。留空时，内置引擎尝试从网关获取 |
-| 观测网站 | 可选，填写分流域名内的 HTTPS 地址以启用自动检测 |
+| Server | The gateway hostname or IPv4 address provided by the observatory |
+| Group name | Enter the group name if required. Leave it blank for the LCO preset |
+| VPN domains | Separate domains with commas. For example, `*.example.org` includes the base domain and all its subdomains |
+| VPN DNS | Enter the IPv4 address of the observatory’s DNS server. If you leave this blank, the bundled engine asks the gateway for it |
+| Portal URL | Optionally enter an HTTPS URL within the VPN domains to enable automatic checks |
 
-网关需支持 UDP 4500 上的 IKEv1 Main Mode、预共享密钥、XAuth 及兼容的 IPv4 主机路由。具体协商参数见 [兼容性说明](gui/README.md)。其他天文台的配置请向各自的技术支持确认。
+The gateway must support IKEv1 Main Mode over UDP 4500, a pre-shared key, XAuth and compatible IPv4 host routes. See the [compatibility guide](gui/README.md) for negotiation parameters. Confirm the settings for other observatories with their support teams.
 
-## 分流与故障排查
+## Split tunneling and troubleshooting
 
-默认仅将匹配域名解析出的 IPv4 地址及预设主机送入隧道，其他流量沿用本地网络或个人代理。多个域名共用同一个 IP 时会共用该路由。使用独立代理或加密 DNS 的应用可能需要单独设置例外。
+By default, the tunnel carries traffic to preset hosts and IPv4 addresses resolved from matching domains. Other traffic follows your existing network or personal proxy rules. Domains that share an IP address also share its route. Apps that use their own proxy or encrypted DNS may need separate exceptions.
 
-| 现象 | 建议检查 |
+| Symptom | What to check |
 | --- | --- |
-| 连接失败 | 展开 **连接日志**，检查网关解析、UDP 4500 占用、系统授权及当天的凭据 |
-| 已连接但网站打不开 | 点 **重新检测**，核对内网 DNS、分流域名和网站地址 |
-| 应用检测通过，浏览器打不开 | 检查浏览器的代理和安全 DNS 设置是否覆盖了系统分流 |
+| The VPN fails to connect | Expand **Connection log**. Check gateway name resolution, whether UDP 4500 is already in use, macOS authorization and the day’s credentials |
+| The VPN connects but the portal won’t open | Click **Check again** and verify the VPN DNS, VPN domains and portal URL |
+| The portal check passes but the browser can’t open it | Check whether the browser’s proxy or secure DNS settings override system routing |
 
-提交 [问题报告](https://github.com/lmytime/THU-Observer/issues) 时，请附 macOS 版本、芯片类型、应用版本和脱敏后的错误提示。请勿上传密码、共享密钥、完整连接日志或个人网络配置。
+When [reporting an issue](https://github.com/lmytime/THU-Observer/issues), include your macOS version, processor type, app version and a redacted error message. Keep passwords, shared secrets, full connection logs and personal network settings out of public reports.
 
-## 开发
+## Development
 
-原生界面与辅助进程位于 [gui/src](gui/src)。根目录的 Python 模块负责会话管理、DNS 和代理分流。[构建说明](gui/README.md#rebuild-on-apple-silicon) 列出了从源码构建通用安装包的依赖。安装包在应用的 `Contents/Resources` 中附带第三方许可说明和源码归档。
+The native interface and helper processes live in [gui/src](gui/src). Python modules in the repository root manage sessions, DNS and proxy routing. The [build instructions](gui/README.md#rebuild-on-apple-silicon) list the dependencies for building the universal installer from source. The installer includes third-party license notices and a source archive in the app’s `Contents/Resources` directory.
 
-在已有 Python 3.14 的环境下，可以运行本地模拟测试，无需真实观测凭据。
+With Python 3.14 installed, you can run the local simulations without observatory credentials.
 
 ```sh
 python3.14 -m venv .venv
@@ -64,6 +66,6 @@ python3.14 -m venv .venv
 ./gui/tests/run.sh
 ```
 
-完成构建后，运行 `./gui/tests/run.sh dist/THU-Observer-0.2.0-universal.pkg` 还会检查安装包的文件、架构、签名和运行组件。此项检查使用构建环境中的 PyInstaller 依赖。
+After building, run `./gui/tests/run.sh dist/THU-Observer-0.2.0-universal.pkg` to also check the package contents, architectures, signatures and runtime components. This check uses dependencies installed with PyInstaller in the build environment.
 
-如需在终端使用 LCO 预设，先安装应用或本机 strongSwan，再运行 `./observe setup` 和 `./observe`。默认使用分流模式，按回车或 Ctrl-C 断开。
+To use the LCO preset from Terminal, install the app or a local copy of strongSwan, then run `./observe setup` followed by `./observe`. The command uses split tunneling by default. Press Return or Ctrl-C to disconnect.

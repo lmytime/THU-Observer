@@ -17,6 +17,10 @@ from contextlib import ExitStack
 from uuid import uuid4
 
 GATEWAY = "vpn.lco.cl"
+# Public endpoint of the bundled preset. Only used when a local fake-IP
+# resolver substitutes a benchmark address for this exact hostname.
+LCO_GATEWAY_IPV4 = "139.229.100.249"
+FAKE_IP_NET = ipaddress.IPv4Network("198.18.0.0/15")
 PORT = 4500
 HEADER = struct.Struct("!8s8sBBBBII")
 MARKER = bytes(4)
@@ -110,10 +114,25 @@ def hostname(value):
 
 def usable_ipv4(value):
     address = ipaddress.IPv4Address(value)
+    if address in FAKE_IP_NET:
+        raise ValueError("不能使用代理的虚拟地址，请提供真实 IPv4 地址。")
     if (address.is_loopback or address.is_multicast or address.is_unspecified or
             address.is_reserved or address.is_link_local):
         raise ValueError("服务器或 DNS 地址无效。")
     return str(address)
+
+
+def resolve_gateway(server, split):
+    try:
+        address = socket.gethostbyname(server)
+    except socket.gaierror as exc:
+        raise RuntimeError("无法解析 VPN 服务器，请检查服务器地址和当前网络的 DNS。") from exc
+    if ipaddress.IPv4Address(address) in FAKE_IP_NET:
+        if split and server == GATEWAY:
+            print(f"TUN: {server} 返回 Fake-IP，使用 LCO 预设网关 {LCO_GATEWAY_IPV4}。", flush=True)
+            return LCO_GATEWAY_IPV4, True
+        raise RuntimeError(f"VPN 网关 {server} 解析到了代理的虚拟地址，请在 Clash 的 fake-ip-filter 中排除此域名。")
+    return usable_ipv4(address), False
 
 
 def profile_settings(fields):
@@ -269,20 +288,25 @@ def check_split(session, name, child, expected, route_to, baseline):
             raise RuntimeError(f"{dest} 的公网路由发生变化，正在断开分流会话。")
     if not vips:
         raise RuntimeError("无法核对本次会话的虚拟 IP，正在断开。")
-    tunnel = route_to(vips[0]).get("interface", "")
-    # The route to our own virtual address can legitimately be lo0.
-    if not tunnel.startswith("utun"):
+    # A different TUN can claim the route to our VIP. Find the interface
+    # actually assigned the negotiated address, never trust the route alone.
+    tunnel = ""
+    for delay in (0, 0.15, 0.35, 0.7):
+        time.sleep(delay)
         interfaces = subprocess.run(["/sbin/ifconfig", "-a"], capture_output=True,
                                     text=True, check=True).stdout
         current = ""
+        owners = set()
         for line in interfaces.splitlines():
             if line and not line[0].isspace():
                 current = line.partition(":")[0]
-            if line.split()[:2] == ["inet", vips[0]] and current.startswith("utun"):
-                tunnel = current
-                break
-    if not tunnel.startswith("utun"):
-        raise RuntimeError(f"虚拟 IP 的接口异常：{tunnel}")
+            if line.split()[:2] == ["inet", vips[0]] and re.fullmatch(r"utun\d+", current):
+                owners.add(current)
+        if len(owners) == 1:
+            tunnel = owners.pop()
+            break
+    if not tunnel:
+        raise RuntimeError(f"无法确定持有虚拟 IP {vips[0]} 的观测 VPN 网卡，请检查其他 TUN。")
     pending = {str(ipaddress.IPv4Network(selector).network_address) for selector in installed}
     for delay in (0, 0.15, 0.35, 0.7, 1):
         if not pending:
@@ -304,12 +328,7 @@ def connect(full=False, split=False, *, credentials=None, profile=None, on_ready
     name = "lco-4500-" + uuid4().hex[:12]
     child = name + "-net"
     profile = profile or {"server": GATEWAY, "domains": ["lco.cl"], "dns": "10.8.8.11", "group": ""}
-    try:
-        ip = usable_ipv4(socket.gethostbyname(profile["server"]))
-    except socket.gaierror as exc:
-        raise RuntimeError("无法解析 VPN 服务器，请检查服务器地址和当前网络的 DNS。") from exc
-    if ipaddress.IPv4Address(ip) in ipaddress.IPv4Network("198.18.0.0/15"):
-        raise RuntimeError("VPN 网关解析到了代理的虚拟地址，请在个人代理中将网关域名设为真实 IP 解析。")
+    ip, synthetic = resolve_gateway(profile["server"], split)
     hosts = profile_hosts(profile) if split else {}
     if ip in hosts.values():
         raise ValueError("VPN 网关不能同时用作隧道内的 DNS 或目标地址。")
@@ -323,6 +342,9 @@ def connect(full=False, split=False, *, credentials=None, profile=None, on_ready
             route = mac_proxy["route_to"](dest)
             baseline[dest] = route.get("interface"), route.get("gateway")
     with socket.socket(socket.AF_UNIX) as ctl, ExitStack() as cleanup:
+        if split:
+            pinned = mac_proxy["pin_gateway"](cleanup, ip, synthetic)
+            tun_mode = pinned or synthetic or any((v[0] or "").startswith("utun") for v in baseline.values())
         ctl.connect(control_socket)
         session = vici.Session(ctl)
         username = credentials["username"] if credentials is not None else (
@@ -380,6 +402,8 @@ def connect(full=False, split=False, *, credentials=None, profile=None, on_ready
         if full or split:
             if split:
                 tunnel = check_split(session, name, child, selectors, mac_proxy["route_to"], baseline)
+                if pinned and mac_proxy["route_to"](ip).get("interface", "").startswith("utun"):
+                    raise RuntimeError(f"TUN: 网关路由被其他 VPN 接管，请在 Clash 中排除 {ip}/32。")
                 dns_servers = [profile["dns"]]
             if dns_servers:
                 resolver_options = "d.add ServerAddresses * " + " ".join(dns_servers)
@@ -392,6 +416,12 @@ def connect(full=False, split=False, *, credentials=None, profile=None, on_ready
                     resolver_options = f"d.add ServerAddresses * 127.0.0.1\nd.add ServerPort # {port}"
                     print(f"VPN 域名解析器已启动：127.0.0.1:{port}（UDP/TCP）。", flush=True)
                 domains = '"" lco.cl' if full else " ".join(profile["domains"])
+                if split and tun_mode:
+                    # Exact names outrank a competing TUN's broader DNS scope.
+                    # Only include hosts already covered by the selected profile.
+                    exact = [h for h in hosts if h != "resolver" and h not in profile["domains"]]
+                    domains = " ".join([domains, *exact])
+                    print("TUN: 优先通过观测 VPN 解析匹配的主机名。", flush=True)
                 key = f"State:/Network/Service/{name}/DNS"
                 cleanup.callback(subprocess.run, ["/usr/sbin/scutil"], input=f"remove {key}\n",
                                  text=True, check=False)

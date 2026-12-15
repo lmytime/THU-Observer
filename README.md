@@ -4,7 +4,7 @@
 
 THU Observer is a macOS VPN client for remote observing. It starts IPsec connections over UDP 4500 and routes observatory traffic by domain. It includes a preset for Las Campanas Observatory (LCO) and supports custom profiles for other compatible observatories.
 
-**[Download the universal macOS installer](https://github.com/lmytime/THU-Observer/releases/download/v0.2.0/THU-Observer-0.2.0-universal.pkg)** · [Release notes and checksum](https://github.com/lmytime/THU-Observer/releases/tag/v0.2.0)
+**[Download the universal macOS installer](https://github.com/lmytime/THU-Observer/releases/download/v0.2.1/THU-Observer-0.2.1-universal.pkg)** · [Release notes and checksum](https://github.com/lmytime/THU-Observer/releases/tag/v0.2.1)
 
 <p align="center">
   <picture>
@@ -46,6 +46,12 @@ The gateway must support IKEv1 Main Mode over UDP 4500, a pre-shared key, XAuth 
 
 By default, the tunnel carries traffic to preset hosts and IPv4 addresses resolved from matching domains. Other traffic follows your existing network or personal proxy rules. Domains that share an IP address also share its route. Apps that use their own proxy or encrypted DNS may need separate exceptions.
 
+**Clash Verge TUN** — Enable TUN before connecting to LCO. If Clash returns a Fake-IP for `vpn.lco.cl`, THU Observer uses the preset gateway. When a detected Fake-IP tunnel captures that gateway, the app temporarily routes only the gateway’s IPv4 address through the physical network. Disconnect and reconnect after switching TUN modes or networks.
+
+If the log still reports a conflict, add `139.229.100.249/32` to [TUN route exclusions](https://wiki.metacubex.one/config/inbound/tun/#route-exclude-address). If the portal still resolves to a Fake-IP, exclude `+.lco.cl` from [Fake-IP allocation](https://wiki.metacubex.one/en/config/dns/#fake-ip-filter) in Clash’s default blacklist mode. Keep your existing rules. For a custom gateway, use the real IPv4 address or the domain exclusion supplied by your observatory.
+
+**Administrator authorization** — Approve the first connection after opening the app. Reconnecting or switching profiles reuses the same helper until you quit or the helper exits. The app never saves your administrator password. Keychain storage applies only to observatory credentials.
+
 | Symptom | What to check |
 | --- | --- |
 | The VPN fails to connect | Expand **Connection log**. Check gateway name resolution, whether UDP 4500 is already in use, macOS authorization and the day’s credentials |
@@ -66,6 +72,6 @@ python3.14 -m venv .venv
 ./gui/tests/run.sh
 ```
 
-After building, run `./gui/tests/run.sh dist/THU-Observer-0.2.0-universal.pkg` to also check the package contents, architectures, signatures and runtime components. This check uses dependencies installed with PyInstaller in the build environment.
+After building, run `./gui/tests/run.sh dist/THU-Observer-0.2.1-universal.pkg` to also check the package contents, architectures, signatures and runtime components. This check uses dependencies installed with PyInstaller in the build environment.
 
 To use the LCO preset from Terminal, install the app or a local copy of strongSwan, then run `./observe setup` followed by `./observe`. The command uses split tunneling by default. Press Return or Ctrl-C to disconnect.

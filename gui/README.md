@@ -1,4 +1,4 @@
-# THU Observer 0.2.0
+# THU Observer 0.2.1
 
 Install the universal package on Intel or Apple Silicon Macs running macOS 12 or later. Quit the previous version before installing. Open THU Observer from Applications. The older LCO Observer app can coexist with this release. Disconnect other observing sessions before connecting. An existing personal proxy can stay enabled.
 
@@ -14,6 +14,8 @@ The header shows the VPN state. For a configured portal inside the routing domai
 
 A local proxy may use synthetic DNS results. Set the gateway domain to resolve to its real address. If only the browser fails, check its own proxy and secure DNS overrides. When the LCO resolver times out, only bundled hostnames with verified VPN routes get a short-lived fallback address.
 
+For Clash Verge, enable TUN before starting the observatory session. The LCO preset recognizes Fake-IP results in 198.18.0.0/15. It uses the known gateway 139.229.100.249 if the gateway name returns a synthetic address. A temporary host route keeps the outer IPsec connection on the physical network when a detected Fake-IP TUN captures it. The app removes its own host route on disconnect. If Clash still takes over, exclude the gateway /32 from TUN routing and exempt the observatory domains from Fake-IP allocation. Reconnect after changing networks or toggling TUN.
+
 ## Routing
 
 Enter comma-separated DNS suffixes. Both example.org and *.example.org include the base domain and all subdomains. Use a single hostname to narrow the scope. Ordinary traffic continues to use the existing network and proxy rules. The optional portal must use HTTPS.
@@ -23,6 +25,8 @@ When known, enter the observatory DNS IPv4 address. With a blank DNS field the b
 ## Credentials
 
 Saving is off by default. Check **Save password and shared secret in Keychain** and click **Save** or **Connect** to store both values in your macOS login keychain. Uncheck and save to remove them. Changing the server, account or group clears previously loaded credentials. Administrator authorization for VPN setup is handled by macOS.
+
+The first connection starts an authorized helper dedicated to the running app. Disconnecting releases the VPN session and network settings. Reconnects reuse the helper until you quit or the helper exits. The app does not store the administrator password.
 
 The installer places the app in Applications and private executables under /Library/PrivilegedHelperTools/org.thu-observer.client. A responsive local charon service is reused. Otherwise the bundled process runs for the session. The installer is unsigned. The executables have local ad hoc signatures.
 

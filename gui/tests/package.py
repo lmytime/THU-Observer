@@ -8,7 +8,7 @@ app = root / "Applications/THU Observer.app"
 tools = root / "Library/PrivilegedHelperTools/org.thu-observer.client"
 assert (
     plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
-    == "0.2.0"
+    == "0.2.1"
 )
 subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)], check=True)
 with tarfile.open(app / "Contents/Resources/Sources.tar.gz") as archive:

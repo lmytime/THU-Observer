@@ -3,12 +3,31 @@
 #import "Keychain.h"
 #import "Appearance.h"
 #include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <poll.h>
 #include <signal.h>
 #include <unistd.h>
 
 static NSString *const engine = @"/Library/PrivilegedHelperTools/org.thu-observer.client/start-session";
 static NSString *L(NSString *en, NSString *zh) {
     return [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"] ? zh : en;
+}
+
+// Run off the main thread. Use the same scoped system resolver as other apps.
+static BOOL portalUsesFakeIP(NSString *host) {
+    struct addrinfo hints = {0}, *list = NULL;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    if (!host.length || getaddrinfo(host.UTF8String, NULL, &hints, &list)) return NO;
+    BOOL fake = NO;
+    for (struct addrinfo *p = list; p; p = p->ai_next) {
+        uint32_t ip = ntohl(((struct sockaddr_in *)p->ai_addr)->sin_addr.s_addr);
+        if ((ip & 0xfffe0000u) == 0xc6120000u) { fake = YES; break; }
+    }
+    freeaddrinfo(list);
+    return fake;
 }
 
 @interface Observer : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate, NSURLSessionTaskDelegate>
@@ -32,7 +51,8 @@ static NSString *L(NSString *en, NSString *zh) {
     BOOL showSettings, showLog;
     NSURLSession *portalSession;
     NSString *lastFailure;
-    int control;
+    FILE *worker;
+    int workerFD;
     BOOL busy, stopping, quitting;
 }
 - (NSTextField *)label:(NSString *)text in:(NSView *)parent frame:(NSRect)frame size:(CGFloat)size bold:(BOOL)bold {
@@ -353,7 +373,6 @@ static NSString *L(NSString *en, NSString *zh) {
     [self persist];
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
-    control = -1;
     signal(SIGPIPE, SIG_IGN);
     NSMenu *bar = [NSMenu new];
     NSMenuItem *appMenu = [bar addItemWithTitle:@"" action:nil keyEquivalent:@""];
@@ -557,6 +576,16 @@ static NSString *L(NSString *en, NSString *zh) {
         }
         // Compare with direct IPv4 in the user's session, never in the privileged worker.
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
+            if (portalUsesFakeIP(host)) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (self->portalSession != session) return;
+                    [self cancelCheck];
+                    [self log:[NSString stringWithFormat:@"TUN: %@ → Fake-IP (198.18.0.0/15)",host]];
+                    [self notice:L(@"The portal still resolves to a TUN Fake-IP. Exclude its domain from Fake-IP in Clash and check again.",
+                                   @"观测网站仍解析到 TUN 虚拟地址。请在 Clash 的 Fake-IP 过滤中排除观测域名，再点重新检测。") error:YES];
+                });
+                return;
+            }
             NSTask *probe = [NSTask new];
             probe.executableURL = [NSURL fileURLWithPath:@"/usr/bin/curl"];
             probe.arguments = @[@"-q",@"-4",@"--noproxy",@"*",@"--silent",@"--head",@"--max-time",@"10",
@@ -603,8 +632,11 @@ static NSString *L(NSString *en, NSString *zh) {
     if ([log containsString:@"无法解析 vpn 服务器"])
         return L(@"Cannot resolve the VPN gateway. Check the server name and network DNS.",@"无法解析 VPN 网关，请检查服务器名称和当前网络 DNS。");
     if ([log containsString:@"代理的虚拟地址"])
-        return L(@"Your proxy returned a virtual address. Set the VPN gateway to use real IP resolution.",
-                 @"代理为 VPN 网关返回了虚拟地址，请将网关域名设为真实 IP 解析。");
+        return L(@"Exclude the gateway from Clash Fake-IP or enter its real IPv4 address.",
+                 @"请在 Clash 的 Fake-IP 过滤中排除网关域名，或填写网关的真实 IPv4 地址。");
+    if ([lastFailure hasPrefix:@"TUN:"])
+        return L(@"Check the gateway /32 in Clash TUN route exclusions. See the connection log for the address.",
+                 @"请在 Clash 的 TUN 路由排除中添加网关的 /32 地址，具体地址见连接日志。");
     if ([log containsString:@"xauth authentication failed"] || [log containsString:@"(myself) failed"])
         return L(@"Authentication failed. Check the account and password.",@"认证失败，请检查账号和观测密码。");
     if ([log containsString:@"no proposal chosen"] || [log containsString:@"no_prop"])
@@ -624,31 +656,18 @@ static NSString *L(NSString *en, NSString *zh) {
 - (void)openPortal:(id)sender {
     [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:profiles[selected][@"website"]]];
 }
-- (void)stopSession {
-    if (stopping) return;
-    stopping = YES;
-    connect.enabled = NO;
-    portal.enabled = NO;
-    [self cancelCheck];
-    [self state:L(@"Disconnecting…",@"正在断开…") color:NSColor.systemYellowColor];
-    [self notice:@"" error:NO];
-    if (control >= 0) {
-        (void)write(control,"stop\n",5);
-        close(control);
-        control = -1;
-    }
+- (void)closeWorker {
+    if (worker) fclose(worker);
+    worker = NULL;
+    workerFD = -1;
 }
-- (void)toggle:(id)sender {
-    if (busy) { [self stopSession]; return; }
-    if (!account.stringValue.length || !secret.stringValue.length || !password.stringValue.length) {
-        [self notice:L(@"Enter your account, password and shared secret.",@"请填写账号、密码和共享密钥。") error:YES];
-        return;
-    }
-    if (![self saveProfile]) return;
-    [self notice:@"" error:NO];
-    if (![[NSFileManager defaultManager] isExecutableFileAtPath:engine]) {
-        status.stringValue = L(@"Install the THU Observer package first.",@"请先用安装包安装 THU Observer。");
-        return;
+- (BOOL)ensureWorker {
+    if (worker) {
+        struct pollfd pfd = {fileno(worker), POLLIN, 0};
+        // No unsolicited data is expected between sessions. A stale pipe must
+        // never receive credentials after a worker exit or package upgrade.
+        if (poll(&pfd, 1, 0) == 0) return YES;
+        [self closeWorker];
     }
     AuthorizationRef authorization = NULL;
     FILE *pipe = NULL;
@@ -664,18 +683,67 @@ static NSString *L(NSString *en, NSString *zh) {
     if (result != errAuthorizationSuccess || !pipe) {
         status.stringValue = result == errAuthorizationCanceled ? L(@"Authorization canceled",@"已取消授权") :
             [NSString stringWithFormat:L(@"Authorization failed (%d)",@"系统授权失败（%d）"),(int)result];
+        return NO;
+    }
+    if (fcntl(fileno(pipe), F_SETFD, FD_CLOEXEC) == -1) {
+        fclose(pipe);
+        status.stringValue = L(@"Could not initialize the VPN worker.",@"无法初始化 VPN 服务。");
+        return NO;
+    }
+    setvbuf(pipe,NULL,_IONBF,0);
+    worker = pipe;
+    workerFD = fileno(pipe);
+    return YES;
+}
+- (BOOL)sendWorkerData:(NSData *)data {
+    const uint8_t *bytes = data.bytes;
+    size_t remaining = data.length;
+    while (remaining) {
+        ssize_t sent = write(workerFD,bytes,remaining);
+        if (sent < 0 && errno == EINTR) continue;
+        if (sent <= 0) return NO;
+        bytes += sent;
+        remaining -= sent;
+    }
+    return YES;
+}
+- (void)stopSession {
+    if (stopping) return;
+    stopping = YES;
+    connect.enabled = NO;
+    portal.enabled = NO;
+    [self cancelCheck];
+    [self state:L(@"Disconnecting…",@"正在断开…") color:NSColor.systemYellowColor];
+    [self notice:@"" error:NO];
+    if (worker && ![self sendWorkerData:[@"stop\n" dataUsingEncoding:NSUTF8StringEncoding]]) {
+        shutdown(workerFD, SHUT_RDWR);
+    }
+}
+- (void)toggle:(id)sender {
+    if (busy) { [self stopSession]; return; }
+    if (!account.stringValue.length || !secret.stringValue.length || !password.stringValue.length) {
+        [self notice:L(@"Enter your account, password and shared secret.",@"请填写账号、密码和共享密钥。") error:YES];
+        return;
+    }
+    if (![self saveProfile]) return;
+    [self notice:@"" error:NO];
+    if (![[NSFileManager defaultManager] isExecutableFileAtPath:engine]) {
+        status.stringValue = L(@"Install the THU Observer package first.",@"请先用安装包安装 THU Observer。");
         return;
     }
     NSMutableDictionary *request = [profiles[selected] mutableCopy];
     request[@"IKE"] = secret.stringValue;
     request[@"XAUTH"] = password.stringValue;
-    NSData *json = [NSJSONSerialization dataWithJSONObject:request options:0 error:nil];
-    setvbuf(pipe,NULL,_IONBF,0);
-    control = dup(fileno(pipe));
-    if (control < 0 || !json || json.length > 8191 || fwrite(json.bytes,1,json.length,pipe) != json.length || fputc('\n',pipe) == EOF) {
-        if (control >= 0) close(control);
-        control = -1;
-        fclose(pipe);
+    NSMutableData *json = [[NSJSONSerialization dataWithJSONObject:request options:0 error:nil] mutableCopy];
+    [json appendBytes:"\n" length:1];
+    if (!json || json.length > 8192) {
+        [self notice:L(@"Invalid or oversized VPN profile.",@"VPN 配置无效或过长。") error:YES];
+        return;
+    }
+    if (![self ensureWorker]) return;
+    FILE *pipe = worker;
+    if (![self sendWorkerData:json]) {
+        [self closeWorker];
         status.stringValue = L(@"Could not send credentials to the VPN engine.",@"无法将凭据传给 VPN 引擎。");
         return;
     }
@@ -693,11 +761,12 @@ static NSString *L(NSString *en, NSString *zh) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
         char *buffer = NULL;
         size_t size = 0;
-        BOOL clean = NO;
+        BOOL clean = NO, idle = NO;
         while (getline(&buffer,&size,pipe) >= 0) {
             @autoreleasepool {
                 NSString *line = [@(buffer) stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet];
-                if ([line isEqualToString:@"@LCO_STOPPED@"]) { clean = YES; break; }
+                if ([line isEqualToString:@"@LCO_STOPPED@"]) { clean = idle = YES; break; }
+                if ([line isEqualToString:@"@LCO_FAILED@"]) { idle = YES; break; }
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if ([line isEqualToString:@"@LCO_READY@"]) {
                         if (!self->stopping) {
@@ -719,10 +788,8 @@ static NSString *L(NSString *en, NSString *zh) {
             }
         }
         free(buffer);
-        fclose(pipe);
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (self->control >= 0) close(self->control);
-            self->control = -1;
+            if (!idle || self->quitting) [self closeWorker];
             self->busy = self->stopping = NO;
             [self setEditing:YES];
             self->connect.enabled = YES;
@@ -740,6 +807,7 @@ static NSString *L(NSString *en, NSString *zh) {
     });
 }
 - (BOOL)windowShouldClose:(NSWindow *)sender { [NSApp terminate:nil]; return NO; }
+- (void)applicationWillTerminate:(NSNotification *)note { [self closeWorker]; }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
     if (!busy) return [self canLeave] ? NSTerminateNow : NSTerminateCancel;
     quitting = YES;

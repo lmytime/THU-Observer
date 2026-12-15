@@ -116,6 +116,7 @@ with tempfile.TemporaryDirectory() as d:
             proxy = {
                 "store": lambda key: {"PrimaryService": "Service", "ServerPort": "8888"},
                 "route_to": lambda ip: {},
+                "pin_gateway": Mock(return_value=False),
                 "bypass_lco": bypass,
             }
             stack.enter_context(

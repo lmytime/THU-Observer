@@ -63,10 +63,10 @@ cat > "$work/components.plist" <<'PLIST'
 </dict></array></plist>
 PLIST
 pkgbuild --component-plist "$work/components.plist" --root "$stage" --ownership recommended --install-location / \
-    --identifier org.thu-observer.package --version 0.2.0 "$work/THU-Component.pkg"
+    --identifier org.thu-observer.package --version 0.2.1 "$work/THU-Component.pkg"
 cat > "$work/product.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>arch</key><array><string>arm64</string><string>x86_64</string></array><key>os</key><array><string>12.0</string></array></dict></plist>
 PLIST
 productbuild --product "$work/product.plist" --synthesize --package "$work/THU-Component.pkg" "$work/Distribution.xml"
-productbuild --distribution "$work/Distribution.xml" --package-path "$work" "$root/dist/THU-Observer-0.2.0-universal.pkg"
+productbuild --distribution "$work/Distribution.xml" --package-path "$work" "$root/dist/THU-Observer-0.2.1-universal.pkg"

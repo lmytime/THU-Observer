@@ -14,31 +14,14 @@ import vici
 from vpn_engine import engine, packaged_daemon
 
 
-def session():
-    if os.geteuid() != 0:
-        raise RuntimeError("Administrator authorization is required.")
-    os.setuid(0)
-    os.umask(0o077)
-    os.chdir("/")
-    channel = open(0, "rb", buffering=0, closefd=False)
-    raw = channel.readline(8193)
-    if len(raw) > 8192 or not raw.endswith(b"\n"):
-        raise ValueError("Missing or oversized credential message.")
+def connect_once(raw, stopped):
     fields = json.loads(raw)
+    if not isinstance(fields, dict):
+        raise ValueError("Invalid VPN profile.")
     for key in ("username", "IKE", "XAUTH"):
-        value = fields[key]
+        value = fields.get(key)
         if not isinstance(value, str) or not value or any(ord(c) < 32 for c in value):
             raise ValueError("Enter all three credentials using a single line each.")
-    stopped = threading.Event()
-
-    def watch_ui():
-        # EOF also covers forced quit or a crash of the GUI.
-        try:
-            channel.read(1)
-        finally:
-            stopped.set()
-
-    threading.Thread(target=watch_ui, daemon=True).start()
     profile = lco_vpn.profile_settings(fields)
     with engine(request_dns=not profile["dns"]) as control:
         def ready(name):
@@ -59,7 +42,57 @@ def session():
         if not stopped.is_set():
             lco_vpn.connect(split=True, credentials=fields, profile=profile, on_ready=ready,
                             wait_for_disconnect=wait, control_socket=control)
-    print("@LCO_STOPPED@", flush=True)
+
+
+def serve_ui(channel):
+    """One private channel per app launch. Never accept commands on a public socket."""
+    thread = None
+    idle = threading.Event()
+    idle.set()
+    stopped = threading.Event()
+
+    def run(request, cancel):
+        try:
+            connect_once(request, cancel)
+            result = "@LCO_STOPPED@"
+        except Exception as exc:
+            print("@LCO_ERROR@", " ".join(str(exc).splitlines()), flush=True)
+            result = "@LCO_FAILED@"
+        # Both the engine and all network changes have left their context managers.
+        idle.set()
+        print(result, flush=True)
+
+    try:
+        while raw := channel.readline(8193):
+            if len(raw) > 8192 or not raw.endswith(b"\n"):
+                raise ValueError("Missing or oversized credential message.")
+            if raw == b"stop\n":
+                stopped.set()
+                continue
+            if not idle.is_set():
+                raise ValueError("A VPN session is already active.")
+            if thread:
+                thread.join()
+            idle.clear()
+            stopped = threading.Event()
+            thread = threading.Thread(target=run, args=(raw, stopped))
+            thread.start()
+            del raw
+    finally:
+        # Quit, crash or a closed GUI pipe all revoke the session.
+        stopped.set()
+        if thread:
+            thread.join()
+
+
+def session():
+    if os.geteuid() != 0:
+        raise RuntimeError("Administrator authorization is required.")
+    os.setuid(0)
+    os.umask(0o077)
+    os.chdir("/")
+    with open(0, "rb", buffering=0, closefd=False) as channel:
+        serve_ui(channel)
 
 
 def main():

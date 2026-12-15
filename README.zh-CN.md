@@ -4,7 +4,7 @@
 
 macOS 天文台远程观测 VPN 客户端。通过 UDP 4500 发起 IPsec 连接，按域名分流观测流量。内置 Las Campanas Observatory（LCO）预设，也可添加兼容的天文台。
 
-**[下载 macOS 通用安装包](https://github.com/lmytime/THU-Observer/releases/download/v0.2.0/THU-Observer-0.2.0-universal.pkg)** · [版本说明与校验值](https://github.com/lmytime/THU-Observer/releases/tag/v0.2.0)
+**[下载 macOS 通用安装包](https://github.com/lmytime/THU-Observer/releases/download/v0.2.1/THU-Observer-0.2.1-universal.pkg)** · [版本说明与校验值](https://github.com/lmytime/THU-Observer/releases/tag/v0.2.1)
 
 <p align="center">
   <picture>
@@ -46,6 +46,12 @@ shasum -a 256 -c SHA256SUMS
 
 默认仅将匹配域名解析出的 IPv4 地址及预设主机送入隧道，其他流量沿用本地网络或个人代理。多个域名共用同一个 IP 时会共用该路由。使用独立代理或加密 DNS 的应用可能需要单独设置例外。
 
+**Clash Verge TUN** — 先开启 TUN，再连接 LCO。如果 Clash 为 `vpn.lco.cl` 返回 Fake-IP，THU Observer 会使用预设网关。检测到 Fake-IP 隧道接管网关时，应用会临时让网关这一个 IPv4 地址走物理网络。切换 TUN 模式或网络后，请断开并重新连接。
+
+若日志仍提示路由冲突，请在 [TUN 路由排除](https://wiki.metacubex.one/config/inbound/tun/#route-exclude-address) 中追加 `139.229.100.249/32`。若观测网站仍解析为虚拟地址，在 Clash 默认黑名单模式下，将 `+.lco.cl` 加入 [Fake-IP 过滤列表](https://wiki.metacubex.one/en/config/dns/#fake-ip-filter)。请保留原有规则。自定义网关请使用天文台提供的真实 IPv4 地址或域名排除规则。
+
+**管理员授权** — 应用启动后首次连接时授权，之后重连或切换配置会复用同一个辅助进程，直到应用或辅助进程退出。应用不会保存管理员密码。钥匙串仅用于保存观测凭据。
+
 | 现象 | 建议检查 |
 | --- | --- |
 | 连接失败 | 展开 **连接日志**，检查网关解析、UDP 4500 占用、系统授权及当天的凭据 |
@@ -66,6 +72,6 @@ python3.14 -m venv .venv
 ./gui/tests/run.sh
 ```
 
-完成构建后，运行 `./gui/tests/run.sh dist/THU-Observer-0.2.0-universal.pkg` 还会检查安装包的文件、架构、签名和运行组件。此项检查使用构建环境中的 PyInstaller 依赖。
+完成构建后，运行 `./gui/tests/run.sh dist/THU-Observer-0.2.1-universal.pkg` 还会检查安装包的文件、架构、签名和运行组件。此项检查使用构建环境中的 PyInstaller 依赖。
 
 如需在终端使用 LCO 预设，先安装应用或本机 strongSwan，再运行 `./observe setup` 和 `./observe`。默认使用分流模式，按回车或 Ctrl-C 断开。

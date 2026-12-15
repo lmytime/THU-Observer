@@ -120,8 +120,9 @@ def proxy_peers():
     return peers
 
 
-def route_to(ip):
-    result = subprocess.run(["/sbin/route", "-n", "get", "-inet", ip], text=True,
+def route_to(ip, interface=None):
+    scope = ["-ifscope", interface] if interface else []
+    result = subprocess.run(["/sbin/route", "-n", "get", "-inet", *scope, ip], text=True,
                             capture_output=True, check=True)
     return dict(re.findall(r"^\s*(destination|gateway|interface|flags):\s*(\S+)",
                            result.stdout, re.M))
@@ -139,6 +140,59 @@ def release_route(ip, gateway, interface):
             and current.get("interface") == interface):
         subprocess.run(["/sbin/route", "-n", "delete", "-inet", "-host", ip, gateway],
                        check=True, stdout=sys.stderr)
+
+
+def physical_path(ip):
+    """Choose a real macOS uplink, including an interface-scoped default route."""
+    table = subprocess.run(["/usr/sbin/netstat", "-rn", "-f", "inet"],
+                           text=True, capture_output=True, check=True).stdout
+    paths = []
+    for line in table.splitlines():
+        fields = line.split()
+        if len(fields) < 4 or fields[0] != "default":
+            continue
+        _, router, flags, interface = fields[:4]
+        if not re.fullmatch(r"(?:en|bridge|bond|vlan)\d+", interface) or not {"U", "G"} <= set(flags):
+            continue
+        try:
+            router = str(ipaddress.IPv4Address(router))
+            scoped = route_to(ip, interface)
+            if scoped.get("interface") != interface or scoped.get("gateway") != router:
+                continue
+            if route_to(router).get("interface") != interface:
+                continue
+        except (ValueError, subprocess.CalledProcessError):
+            continue
+        paths.append((interface, router))
+    if not paths:
+        raise RuntimeError("TUN: 无法确认物理网关。请在 Clash 的 TUN 路由排除中加入 " + ip + "/32。")
+    primary = store("State:/Network/Global/IPv4").get("PrimaryInterface")
+    return next((p for p in paths if p[0] == primary), paths[0])
+
+
+def pin_gateway(cleanup, ip, synthetic=False):
+    """Keep only the outer transport off a fake-IP TUN. Leave other VPNs alone."""
+    current = route_to(ip)
+    device = current.get("interface", "")
+    if not re.fullmatch(r"utun\d+", device) or not ipaddress.IPv4Address(ip).is_global:
+        return False
+    info = subprocess.run(["/sbin/ifconfig", device], text=True, capture_output=True, check=True)
+    if not synthetic and not re.search(r"\binet 198\.1[89]\.\d+\.\d+\b", info.stdout):
+        return False
+    if static_host(current, ip):
+        raise RuntimeError(f"TUN: 已有 {ip}/32 的静态路由，请在 Clash 中排除此地址。")
+    interface, router = physical_path(ip)
+    result = subprocess.run(["/sbin/route", "-n", "add", "-inet", "-host", ip, router],
+                            text=True, capture_output=True)
+    if result.returncode or "file exists" in result.stderr.lower():
+        raise RuntimeError(f"TUN: 无法添加 VPN 网关路由，请在 Clash 中排除 {ip}/32。")
+    cleanup.callback(release_route, ip, router, interface)
+    route = route_to(ip)
+    if (not static_host(route, ip) or route.get("interface") != interface or
+            route.get("gateway") != router):
+        raise RuntimeError(f"TUN: 未确认 {ip}/32 的物理路由，请在 Clash 中排除此地址。")
+    print(f"TUN: 仅 VPN 网关 {ip}/32 → {interface}，其他流量保留原路由。", flush=True)
+    return True
 
 
 def pin_proxy_routes(cleanup):

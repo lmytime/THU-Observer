@@ -18,6 +18,7 @@ import dns.resolver
 import dns.rrset
 
 ZONE = dns.name.from_text("lco.cl.")
+FAKE_IP_NET = ipaddress.IPv4Network("198.18.0.0/15")
 
 
 def answer(packet, resolver, ensure_routes, tcp, zones=(ZONE,), known=None):
@@ -39,10 +40,19 @@ def answer(packet, resolver, ensure_routes, tcp, zones=(ZONE,), known=None):
                 if result.rrset is not None:
                     if q.rdtype == dns.rdatatype.A:
                         addresses = [item.address for item in result]
+                        ttl = result.chaining_result.minimum_ttl
+                        if any(ipaddress.IPv4Address(ip) in FAKE_IP_NET for ip in addresses):
+                            # A TUN DNS interceptor may answer in place of the
+                            # observatory. Never install an IPsec route for its fake IP.
+                            if not fallback:
+                                raise ValueError("TUN 返回 Fake-IP，请检查 Clash 的 fake-ip-filter。")
+                            print(f"TUN: {q.name} 返回 Fake-IP，使用预设地址。", flush=True)
+                            addresses = [fallback]
+                            ttl = 15
                         ensure_routes(addresses)
                         # Flatten aliases so the terminal A lookup stays inside this scope.
                         reply.answer.append(dns.rrset.from_text_list(
-                            q.name, result.chaining_result.minimum_ttl, "IN", "A", addresses))
+                            q.name, ttl, "IN", "A", addresses))
                     else:
                         reply.answer.extend(result.response.answer)
             except dns.resolver.NXDOMAIN:
@@ -136,7 +146,8 @@ class DomainRoutes:
                 addr = ipaddress.IPv4Address(value)
                 if str(addr) == self.gateway:
                     continue  # The outer IKE transport must stay on its original path.
-                if addr.is_loopback or addr.is_multicast or addr.is_unspecified or addr.is_reserved or addr.is_link_local:
+                if (addr in FAKE_IP_NET or addr.is_loopback or addr.is_multicast or
+                        addr.is_unspecified or addr.is_reserved or addr.is_link_local):
                     raise ValueError(f"不适合 VPN 选路的地址 {addr}")
                 if self.route_to(value).get("interface") != self.tunnel:
                     wanted.add(value)

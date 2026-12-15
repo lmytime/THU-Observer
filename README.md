@@ -8,8 +8,8 @@ THU Observer is a macOS VPN client for remote observing. It starts IPsec connect
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/dark.png">
-    <img src="docs/images/light.png" alt="THU Observer showing the LCO profile with VPN settings and the connection log collapsed by default" width="420">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/en/dark.png">
+    <img src="docs/images/en/light.png" alt="THU Observer showing the LCO profile with VPN settings and the connection log collapsed by default" width="420">
   </picture>
 </p>
 
@@ -30,7 +30,7 @@ shasum -a 256 -c SHA256SUMS
 
 ## Set up another observatory
 
-Click **+** to create a profile or expand [VPN settings](docs/images/settings.png) to edit an existing one. You can save multiple profiles and connect to one observatory at a time. Use only networks and accounts you’re authorized to access.
+Click **+** to create a profile or expand [VPN settings](docs/images/en/settings.png) to edit an existing one. You can save multiple profiles and connect to one observatory at a time. Use only networks and accounts you’re authorized to access.
 
 | Setting | What to enter |
 | --- | --- |
